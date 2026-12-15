@@ -274,11 +274,10 @@ public final class TrueSight {
             clearWorldState();
         }
         statusTicks++;
-        if (statusTicks >= 20) {
+        if (statusTicks >= 100) {
             statusTicks = 0;
-            player.displayClientMessage(Component.literal("真视 发:" + sentPackets + " 收:" + recvUpdates
-                    + " 矿:" + displayedOres.size() + " 已知:" + revealed.size()
-                    + " 半径:" + revealRadius + (radiusConfirmed ? "" : "?")), true);
+            log("真视状态 发:" + sentPackets + " 收:" + recvUpdates + " 矿:" + displayedOres.size()
+                    + " 已知:" + revealed.size() + " 半径:" + revealRadius + (radiusConfirmed ? "" : "?"), ChatFormatting.GRAY);
         }
         if (cooldownTicks > 0) {
             cooldownTicks--;
