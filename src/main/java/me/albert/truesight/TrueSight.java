@@ -22,6 +22,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -280,8 +282,6 @@ public final class TrueSight {
             cooldownTicks = ticks(SCAN_INTERVAL_MS);
             return;
         }
-        // 挖矿时不发包
-        if (MC.options.keyAttack.isDown()) return;
         detectRevealRadius();
         List<BlockPos> targets = planTargets(player, level);
         sendQueue.addAll(targets);
@@ -294,10 +294,19 @@ public final class TrueSight {
 
     private static void sendBatch(LocalPlayer player) {
         for (int i = 0; i < batchSize && !sendQueue.isEmpty(); i++) {
+            BlockPos pos = sendQueue.poll();
+            if (pos.equals(miningTarget())) continue;
             player.connection.send(new ServerboundPlayerActionPacket(
-                    ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, sendQueue.poll(), Direction.UP));
+                    ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, pos, Direction.UP));
         }
         cooldownTicks = sendQueue.isEmpty() ? REPLY_WAIT_TICKS : ticks(batchSleepMs);
+    }
+
+    /** 玩家正在挖掘的方块。不要对它发 ABORT,否则会打断挖掘并让服务器刷 "Mismatch in destroy block pos" 警告。 */
+    private static BlockPos miningTarget() {
+        if (MC.gameMode == null || !MC.gameMode.isDestroying()) return null;
+        if (MC.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) return hit.getBlockPos();
+        return null;
     }
 
     /** 只在真有新矿时提示。晚到的回包算到下一轮提示里。 */
@@ -319,9 +328,11 @@ public final class TrueSight {
         List<BlockPos> reachable = new ArrayList<>();
         Set<BlockPos> uncovered = new HashSet<>();
         int r = Math.min(radius, reachRadius(player));
+        BlockPos mining = miningTarget();
         for (BlockPos p : cube(player.blockPosition(), r + 1)) {
             if (!player.isWithinBlockInteractionRange(p, 1.0)) continue;
             BlockPos pos = p.immutable();
+            if (pos.equals(mining)) continue;
             reachable.add(pos);
             if (level.getBlockState(pos).isAir() || revealed.contains(pos)) continue;
             if (attempts.getOrDefault(pos, 0) < MAX_ATTEMPTS) uncovered.add(pos);
