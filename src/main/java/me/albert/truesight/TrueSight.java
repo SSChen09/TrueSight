@@ -102,6 +102,10 @@ public final class TrueSight {
     private static final Set<BlockPos> displayedOres = new HashSet<>();
     /** 本轮结算以来新收到的钻石矿数,用于提示。 */
     private static int newOres;
+    // ===== 诊断(临时) =====
+    private static int sentPackets;
+    private static int recvUpdates;
+    private static int statusTicks;
 
     // ===== 服务器 update-radius 识别 =====
     private static int revealRadius = 2;
@@ -204,6 +208,8 @@ public final class TrueSight {
         newOres = 0;
         hitDist1 = 0;
         hitDist2 = 0;
+        sentPackets = 0;
+        recvUpdates = 0;
     }
 
     /** 区块被(重新)加载或卸载:那块的方块回到服务器伪装状态,记录作废。 */
@@ -226,6 +232,7 @@ public final class TrueSight {
 
     public static void onServerBlock(BlockPos rawPos, BlockState state) {
         if (!running) return;
+        recvUpdates++;
         BlockPos pos = rawPos.immutable();
         revealed.add(pos);
         if (TARGET_ORES.contains(state.getBlock())) {
@@ -266,6 +273,13 @@ public final class TrueSight {
             sendQueue.clear();
             clearWorldState();
         }
+        statusTicks++;
+        if (statusTicks >= 20) {
+            statusTicks = 0;
+            player.displayClientMessage(Component.literal("真视 发:" + sentPackets + " 收:" + recvUpdates
+                    + " 矿:" + displayedOres.size() + " 已知:" + revealed.size()
+                    + " 半径:" + revealRadius + (radiusConfirmed ? "" : "?")), true);
+        }
         if (cooldownTicks > 0) {
             cooldownTicks--;
             return;
@@ -296,6 +310,7 @@ public final class TrueSight {
         for (int i = 0; i < batchSize && !sendQueue.isEmpty(); i++) {
             player.connection.send(new ServerboundPlayerActionPacket(
                     ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, sendQueue.poll(), Direction.UP));
+            sentPackets++;
         }
         cooldownTicks = sendQueue.isEmpty() ? REPLY_WAIT_TICKS : ticks(batchSleepMs);
     }
