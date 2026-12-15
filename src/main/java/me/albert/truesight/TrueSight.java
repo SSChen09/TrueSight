@@ -106,6 +106,7 @@ public final class TrueSight {
     private static int sentPackets;
     private static int recvUpdates;
     private static int statusTicks;
+    private static final Map<Block, Integer> recvBlockCounts = new HashMap<>();
 
     // ===== 服务器 update-radius 识别 =====
     private static int revealRadius = 2;
@@ -210,6 +211,7 @@ public final class TrueSight {
         hitDist2 = 0;
         sentPackets = 0;
         recvUpdates = 0;
+        recvBlockCounts.clear();
     }
 
     /** 区块被(重新)加载或卸载:那块的方块回到服务器伪装状态,记录作废。 */
@@ -233,6 +235,7 @@ public final class TrueSight {
     public static void onServerBlock(BlockPos rawPos, BlockState state) {
         if (!running) return;
         recvUpdates++;
+        recvBlockCounts.merge(state.getBlock(), 1, Integer::sum);
         BlockPos pos = rawPos.immutable();
         revealed.add(pos);
         if (TARGET_ORES.contains(state.getBlock())) {
@@ -276,8 +279,14 @@ public final class TrueSight {
         statusTicks++;
         if (statusTicks >= 100) {
             statusTicks = 0;
+            StringBuilder top = new StringBuilder();
+            recvBlockCounts.entrySet().stream()
+                    .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+                    .limit(5)
+                    .forEach(e -> top.append(e.getKey().getName().getString()).append("x").append(e.getValue()).append(" "));
             log("真视状态 发:" + sentPackets + " 收:" + recvUpdates + " 矿:" + displayedOres.size()
-                    + " 已知:" + revealed.size() + " 半径:" + revealRadius + (radiusConfirmed ? "" : "?"), ChatFormatting.GRAY);
+                    + " 已知:" + revealed.size() + " 半径:" + revealRadius + (radiusConfirmed ? "" : "?")
+                    + " 种类:" + recvBlockCounts.size() + " 前5:" + top.toString().trim(), ChatFormatting.GRAY);
         }
         if (cooldownTicks > 0) {
             cooldownTicks--;
