@@ -1,5 +1,6 @@
 package me.albert.truesight;
 
+import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
@@ -29,6 +30,7 @@ public final class TrueSightRenderTypes {
     public static final RenderPipeline ESP_LINES_PIPELINE = RenderPipelines.register(
             RenderPipeline.builder(RenderPipelines.LINES_SNIPPET)
                     .withLocation(Identifier.fromNamespaceAndPath("truesight", "pipeline/esp_lines"))
+                    .withColorTargetState(ColorTargetState.DEFAULT)
                     .withDepthStencilState(Optional.empty())
                     .withCull(false)
                     .build());
