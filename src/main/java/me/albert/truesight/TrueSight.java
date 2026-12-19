@@ -56,6 +56,7 @@ import java.util.Set;
  * 服务器的 update-radius 不用猜:按收到的更新相对本轮目标格的距离统计,只见距离 1 从不见距离 2 就切到 radius=1 的球和点阵。
  * 服务器重发区块(客户端 CHUNK_LOAD/UNLOAD)时那块的记录作废,回到伪装状态,下一轮自然重发。
  * 整个流程挂在客户端 tick 上走状态机:规划 → 分批发包 → 等回包 → 结算 → 歇息,全在主线程,没有线程和 sleep。
+ * 进入世界时自动开启,断线自动关闭;也可用 /truesight 手动开关或调整参数。
  * 揭示出来的目标矿(深层钻石矿绿色、远古残骸橙色)画成透视方块。
  */
 public final class TrueSight {
@@ -173,12 +174,9 @@ public final class TrueSight {
         log("半径=" + radius + " 每批" + batchSize + "包 休息" + batchSleepMs + "ms ≈ " + (batchSize * 1000 / batchSleepMs) + "包/秒", ChatFormatting.GRAY);
     }
 
-    public static void toggle() {
-        if (running) {
-            stop();
-            log("真视已关闭", ChatFormatting.RED);
-            return;
-        }
+    /** 开启真视。进入世界时自动调用,也可由命令调用。 */
+    public static void start() {
+        if (running) return;
         running = true;
         log("真视已开启!半径" + radius + " 每批" + batchSize + "包 休息" + batchSleepMs + "ms", ChatFormatting.GREEN);
         LocalPlayer player = MC.player;
@@ -186,6 +184,15 @@ public final class TrueSight {
             log("服务器只处理交互距离内(眼睛 " + (player.blockInteractionRange() + 1.0) + " 格)的发包,半径按 " + reachRadius(player) + " 生效", ChatFormatting.YELLOW);
         }
         log("使用 /truesight 关闭", ChatFormatting.GRAY);
+    }
+
+    public static void toggle() {
+        if (running) {
+            stop();
+            log("真视已关闭", ChatFormatting.RED);
+            return;
+        }
+        start();
     }
 
     public static void stop() {

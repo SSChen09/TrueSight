@@ -10,7 +10,7 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 
 /**
- * 客户端入口:注册 /truesight 命令,断线时停掉。
+ * 客户端入口:进入世界自动开启,断线自动关闭;注册 /truesight 命令用于手动开关或调整参数。
  * 用法:/truesight [半径] [每批包数] [休息时间ms],再敲一次关闭。
  */
 public class TrueSightMod implements ClientModInitializer {
@@ -32,6 +32,7 @@ public class TrueSightMod implements ClientModInitializer {
                                                 .executes(ctx -> run(ctx, IntegerArgumentType.getInteger(ctx, "batch"),
                                                         LongArgumentType.getLong(ctx, "sleepMs"))))))));
 
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> TrueSight.start());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> TrueSight.stop());
     }
 
