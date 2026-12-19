@@ -39,10 +39,14 @@ import java.util.Set;
  * 发包策略按 Paper 反矿透的真实实现设计(见 D:\projects\Canvas 里的
  * ChunkPacketBlockControllerAntiXray / ServerPlayerGameMode.handleBlockBreakAction):
  * <ul>
- *   <li>服务器收到任意挖掘动作包(含 ABORT)都会在 handleBlockBreakAction 末尾调 onPlayerLeftClickBlock →
+ *   <li>服务器收到挖掘动作包后在 handleBlockBreakAction 末尾调 onPlayerLeftClickBlock →
  *       updateNearbyBlocks,把目标格周围 update-radius 范围内的真实方块广播出来:radius=2 是曼哈顿距离 1~2 的 24 格
  *       (不含目标格本身,也不含 (±1,±1,±1) 角),radius=1 只有 6 个面邻居。而且只广播真实方块属于伪装名单
  *       (obfuscateGlobal)的格子,其余的服务器不会回。</li>
+ *   <li>不同服务端/反矿透实现只认真实左键点击(START_DESTROY_BLOCK),单发 ABORT 不触发揭示;
+ *       所以对每个目标格模拟一次左键:先发 START 触发揭示,紧接着发 ABORT 取消破坏状态,方块不会被真的打掉。
+ *       会被瞬间破坏的方块(植物、火把等)和创造模式不发 START,否则 START 会直接打掉方块。</li>
+ *   <li>玩家正在真挖矿(左键按住某个方块)时暂停自动发包,避免 START/ABORT 重置服务端的 destroyPos 打断挖掘。</li>
  *   <li>但 handleBlockBreakAction 开头先做 isWithinBlockInteractionRange(pos, 1.0),超出交互距离直接 return,
  *       钩子根本不跑——所以只对可达的格子发包,远处发了全是白发。眼睛到方块 5.5 格是服务器硬上限,
  *       任何发包都揭不到更远的。</li>
@@ -279,6 +283,8 @@ public final class TrueSight {
             cooldownTicks--;
             return;
         }
+        // 玩家自己在挖方块时暂停:服务端同一时间只跟踪一个 destroyPos,我们的 START/ABORT 会把它重置,打断挖掘。
+        if (miningTarget() != null) return;
         if (!sendQueue.isEmpty()) {
             sendBatch(player);
             return;
@@ -303,13 +309,22 @@ public final class TrueSight {
         for (int i = 0; i < batchSize && !sendQueue.isEmpty(); i++) {
             BlockPos pos = sendQueue.poll();
             if (pos.equals(miningTarget())) continue;
+            // 模拟一次左键点击:START 让服务端走完整 handleBlockBreakAction(触发反矿透揭示),
+            // 紧接着 ABORT 取消破坏状态,方块不会被真的打掉。
+            BlockState state = player.level().getBlockState(pos);
+            boolean safeStart = !player.getAbilities().instabuild && !state.isAir()
+                    && state.getDestroyProgress(player, player.level(), pos) < 1.0F;
+            if (safeStart) {
+                player.connection.send(new ServerboundPlayerActionPacket(
+                        ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, Direction.UP));
+            }
             player.connection.send(new ServerboundPlayerActionPacket(
                     ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, pos, Direction.UP));
         }
         cooldownTicks = sendQueue.isEmpty() ? REPLY_WAIT_TICKS : ticks(batchSleepMs);
     }
 
-    /** 玩家正在挖掘的方块。不要对它发 ABORT,否则会打断挖掘并让服务器刷 "Mismatch in destroy block pos" 警告。 */
+    /** 玩家正在挖掘的方块。正在挖掘时就不发自动包,否则会重置服务端的 destroyPos 打断挖掘。 */
     private static BlockPos miningTarget() {
         if (MC.gameMode == null || !MC.gameMode.isDestroying()) return null;
         if (MC.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) return hit.getBlockPos();
