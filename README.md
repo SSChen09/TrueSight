@@ -30,6 +30,7 @@
 
 - **只显示真矿** — 只登记服务端实际回传的方块更新,不画假矿
 - **自定义目标矿物** — `/truesight ore set|add|remove` 单选或多选想要透视的矿物,输入时支持 Tab 补全
+- **触发高度限制** — `/truesight height <Y>` 只在矿物 Y 低于该高度时才发揭示包并高亮
 - **自动适配反矿透半径** — 自动识别 `update-radius` 是 1 还是 2,并按对应点阵规划发包
 - **模拟左键触发揭示** — 对每个目标格发送 `START_DESTROY_BLOCK` 再立即发送 `ABORT_DESTROY_BLOCK`,不真正破坏方块
 - **真挖矿时不干扰** — 玩家按住左键挖掘时暂停自动发包,避免重置服务端的挖掘目标
@@ -55,12 +56,16 @@
 /truesight ore add <矿物>               多选:追加一个目标矿物
 /truesight ore remove <矿物>            移除一个目标矿物
 /truesight ore reset                    恢复默认(深层钻石矿 + 远古残骸)
+/truesight height                       查看当前触发高度
+/truesight height <Y>                   设置触发高度,只对 Y < 该值的矿物触发
+/truesight height reset                 恢复默认触发高度(128)
 ```
 
 默认参数:半径 `6`,每批 `40` 包,批次间隔 `100ms`(约 400 包/秒)。再次输入 `/truesight` 关闭,断线时自动关闭。
 默认目标矿物为 `deepslate_diamond_ore` 与 `ancient_debris`。可用矿物名:
 `coal_ore`、`deepslate_coal_ore`、`iron_ore`、`deepslate_iron_ore`、`copper_ore`、`deepslate_copper_ore`、`gold_ore`、`deepslate_gold_ore`、`redstone_ore`、`deepslate_redstone_ore`、`emerald_ore`、`deepslate_emerald_ore`、`lapis_ore`、`deepslate_lapis_ore`、`diamond_ore`、`deepslate_diamond_ore`、`nether_gold_ore`、`nether_quartz_ore`、`ancient_debris`。
 在输入矿物名时按 Tab 可补全;输入 `minecraft:` 前缀也会被接受。修改目标矿物时会立即根据已揭示的方块刷新高亮列表。
+触发高度默认 `128`,即 Y 严格小于该值的矿物才会被规划发包和显示;高度参数范围 -1024~1024,输入时也可用 Tab 选择常用高度(`-64`、`-32`、`-16`、`0`、`16`、`64`、`120`)。修改后立即生效,已排队的高于新高度的目标会被丢弃。
 
 **不会进入世界自动开启**,需要手动输入命令。开启后聊天栏会提示状态,有新矿物时会提示 `新发现 N 个矿,共 M 个`。
 

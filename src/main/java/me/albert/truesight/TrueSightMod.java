@@ -17,7 +17,8 @@ import java.util.Set;
 /**
  * 客户端入口:注册 /truesight 命令用于手动开启/关闭或调整参数,断线自动关闭。
  * 用法:/truesight [半径] [每批包数] [休息时间ms],再敲一次关闭;
- * /truesight ore set|add|remove|list|reset 单/多选目标矿物(Tab 可补全)。
+ * /truesight ore set|add|remove|list|reset 单/多选目标矿物(Tab 可补全);
+ * /truesight height [Y|reset] 设置触发高度,只对 Y 低于该值的矿物触发。
  */
 public class TrueSightMod implements ClientModInitializer {
 
@@ -43,6 +44,14 @@ public class TrueSightMod implements ClientModInitializer {
         Set<String> selected = TrueSight.getSelectedOreNames();
         for (String name : TrueSight.getSelectableOreNames()) {
             if (selected.contains(name) && name.startsWith(remaining)) builder.suggest(name);
+        }
+        return builder.buildFuture();
+    };
+
+    private static final SuggestionProvider<FabricClientCommandSource> HEIGHT_SUGGESTIONS = (ctx, builder) -> {
+        String remaining = builder.getRemaining();
+        for (String value : new String[]{"-64", "-32", "-16", "0", "16", "64", "120"}) {
+            if (value.startsWith(remaining)) builder.suggest(value);
         }
         return builder.buildFuture();
     };
@@ -81,6 +90,21 @@ public class TrueSightMod implements ClientModInitializer {
                                         .then(ClientCommands.argument("ore", StringArgumentType.word())
                                                 .suggests(REMOVE_ORE_SUGGESTIONS)
                                                 .executes(ctx -> TrueSight.removeTargetOre(StringArgumentType.getString(ctx, "ore")) ? 1 : 0))))
+                        .then(ClientCommands.literal("height")
+                                .executes(ctx -> {
+                                    TrueSight.listTriggerHeight();
+                                    return 1;
+                                })
+                                .then(ClientCommands.literal("reset").executes(ctx -> {
+                                    TrueSight.resetTriggerHeight();
+                                    return 1;
+                                }))
+                                .then(ClientCommands.argument("y", IntegerArgumentType.integer(-1024, 1024))
+                                        .suggests(HEIGHT_SUGGESTIONS)
+                                        .executes(ctx -> {
+                                            TrueSight.setTriggerHeight(IntegerArgumentType.getInteger(ctx, "y"));
+                                            return 1;
+                                        })))
                         .then(ClientCommands.argument("radius", IntegerArgumentType.integer(1, 64))
                                 .executes(ctx -> run(ctx, TrueSight.getBatchSize(), TrueSight.getBatchSleepMs()))
                                 .then(ClientCommands.argument("batch", IntegerArgumentType.integer(1))

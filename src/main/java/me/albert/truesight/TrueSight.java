@@ -63,7 +63,8 @@ import java.util.Set;
  * 服务器的 update-radius 不用猜:按收到的更新相对本轮目标格的距离统计,只见距离 1 从不见距离 2 就切到 radius=1 的球和点阵。
  * 服务器重发区块(客户端 CHUNK_LOAD/UNLOAD)时那块的记录作废,回到伪装状态,下一轮自然重发。
  * 整个流程挂在客户端 tick 上走状态机:规划 → 分批发包 → 等回包 → 结算 → 歇息,全在主线程,没有线程和 sleep。
- * 用 /truesight 手动开关或调整参数,断线自动关闭;/truesight ore set|add|remove|list|reset 自定义目标矿物。
+ * 用 /truesight 手动开关或调整参数,断线自动关闭;/truesight ore set|add|remove|list|reset 自定义目标矿物;
+ * /truesight height <Y> 设置触发高度,只对 Y 低于该高度的矿物发揭示包并高亮。
  * 揭示出来的目标矿画成透视方块。
  */
 public final class TrueSight {
@@ -87,6 +88,9 @@ public final class TrueSight {
     private static final Set<Block> DEFAULT_TARGET_ORES = Set.of(Blocks.DEEPSLATE_DIAMOND_ORE, Blocks.ANCIENT_DEBRIS);
     /** 当前目标矿物,可由 /truesight ore 命令修改。 */
     private static final Set<Block> targetOres = new HashSet<>(DEFAULT_TARGET_ORES);
+    /** 触发高度:只有 Y 严格小于该值的矿物才会被规划发包并高亮显示。默认 128,可避免依赖默认值时误伤。 */
+    private static final int DEFAULT_TRIGGER_MAX_Y = 128;
+    private static int triggerMaxY = DEFAULT_TRIGGER_MAX_Y;
     /** 高亮颜色(ARGB,透明度 0.6):统一亮绿。绿色在灰色深板岩和红色地狱岩上都是对比色,橙色在地狱里和岩浆混在一起看不见。 */
     private static final int ESP_COLOR = 0x9900FF00;
     /** 射线颜色(比方块淡一点)和线宽(像素)。 */
@@ -231,15 +235,38 @@ public final class TrueSight {
         return selected.isEmpty() ? "无" : String.join(", ", selected);
     }
 
-    /** 目标集合变化后,按当前世界已揭示的方块重建高亮列表。 */
-    private static void applyOreChange() {
+    /** 目标集合/触发高度变化后,按当前世界已揭示的方块重建高亮列表。 */
+    private static void refreshDisplayedOres() {
         displayedOres.clear();
         newOres = 0;
         ClientLevel level = MC.level;
         if (level == null) return;
         for (BlockPos pos : revealed) {
-            if (targetOres.contains(level.getBlockState(pos).getBlock())) displayedOres.add(pos);
+            if (pos.getY() < triggerMaxY && targetOres.contains(level.getBlockState(pos).getBlock())) displayedOres.add(pos);
         }
+    }
+
+    public static int getTriggerMaxY() {
+        return triggerMaxY;
+    }
+
+    public static void setTriggerHeight(int y) {
+        triggerMaxY = y;
+        sendQueue.removeIf(pos -> pos.getY() >= triggerMaxY);
+        refreshDisplayedOres();
+        log("触发高度已设为: Y < " + triggerMaxY + "(只有低于该高度的矿物才会触发)", ChatFormatting.GREEN);
+    }
+
+    public static void resetTriggerHeight() {
+        triggerMaxY = DEFAULT_TRIGGER_MAX_Y;
+        sendQueue.removeIf(pos -> pos.getY() >= triggerMaxY);
+        refreshDisplayedOres();
+        log("触发高度已恢复默认: Y < " + triggerMaxY, ChatFormatting.GREEN);
+    }
+
+    public static void listTriggerHeight() {
+        log("当前触发高度: Y < " + triggerMaxY + "(低于该高度的矿物才会触发)", ChatFormatting.GRAY);
+        log("/truesight height <Y> 设置,/truesight height reset 恢复默认", ChatFormatting.GRAY);
     }
 
     /** 单选:把目标矿物设为指定的一个。 */
@@ -252,7 +279,7 @@ public final class TrueSight {
         }
         targetOres.clear();
         targetOres.add(block);
-        applyOreChange();
+        refreshDisplayedOres();
         log("目标矿物已设为: " + describeTargetOres(), ChatFormatting.GREEN);
         return true;
     }
@@ -269,7 +296,7 @@ public final class TrueSight {
             log("目标矿物已包含: " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.YELLOW);
             return true;
         }
-        applyOreChange();
+        refreshDisplayedOres();
         log("已添加 " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.GREEN);
         return true;
     }
@@ -286,7 +313,7 @@ public final class TrueSight {
             log("目标矿物不包含: " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.YELLOW);
             return false;
         }
-        applyOreChange();
+        refreshDisplayedOres();
         log("已移除 " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.GREEN);
         return true;
     }
@@ -294,7 +321,7 @@ public final class TrueSight {
     public static void resetTargetOres() {
         targetOres.clear();
         targetOres.addAll(DEFAULT_TARGET_ORES);
-        applyOreChange();
+        refreshDisplayedOres();
         log("目标矿物已恢复默认: " + describeTargetOres(), ChatFormatting.GREEN);
     }
 
@@ -366,7 +393,7 @@ public final class TrueSight {
         if (!running) return;
         BlockPos pos = rawPos.immutable();
         revealed.add(pos);
-        if (targetOres.contains(state.getBlock())) {
+        if (pos.getY() < triggerMaxY && targetOres.contains(state.getBlock())) {
             if (displayedOres.add(pos)) newOres++;
         } else {
             displayedOres.remove(pos);
@@ -479,6 +506,7 @@ public final class TrueSight {
         for (BlockPos p : cube(player.blockPosition(), r + 1)) {
             if (!player.isWithinBlockInteractionRange(p, 1.0)) continue;
             BlockPos pos = p.immutable();
+            if (pos.getY() >= triggerMaxY) continue;
             if (pos.equals(mining)) continue;
             reachable.add(pos);
             if (level.getBlockState(pos).isAir() || revealed.contains(pos)) continue;
@@ -550,7 +578,7 @@ public final class TrueSight {
         if (!running || level == null || displayedOres.isEmpty()) return;
 
         // 挖掉的当场剔除(客户端预测先于服务器回包)
-        displayedOres.removeIf(pos -> !targetOres.contains(level.getBlockState(pos).getBlock()));
+        displayedOres.removeIf(pos -> pos.getY() >= triggerMaxY || !targetOres.contains(level.getBlockState(pos).getBlock()));
         if (displayedOres.isEmpty()) return;
 
         CameraRenderState camera = ctx.levelState().cameraRenderState;
