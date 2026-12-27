@@ -31,7 +31,7 @@
 - **只显示真矿** — 只登记服务端实际回传的方块更新,不画假矿
 - **自定义目标矿物** — `/truesight ore set|add|remove` 单选或多选想要透视的矿物,输入时支持 Tab 补全
 - **触发高度限制** — `/truesight height <Y>` 只在矿物 Y 低于该高度时才发揭示包并高亮
-- **Baritone 自动挖掘** — 客户端安装 Baritone 时,自动把已揭示的目标矿物交给 Baritone 挖掘;未安装时自动禁用,可用命令开关
+- **Baritone 联动** — 客户端安装 Baritone 时,在你运行 `#mine` 任务期间把真视已揭示的目标矿物交给该任务挖掘;未安装时自动禁用,可用命令开关
 - **自动适配反矿透半径** — 自动识别 `update-radius` 是 1 还是 2,并按对应点阵规划发包
 - **模拟左键触发揭示** — 对每个目标格发送 `START_DESTROY_BLOCK` 再立即发送 `ABORT_DESTROY_BLOCK`,不真正破坏方块
 - **真挖矿时不干扰** — 玩家按住左键挖掘时暂停自动发包,避免重置服务端的挖掘目标
@@ -60,8 +60,8 @@
 /truesight height                       查看当前触发高度
 /truesight height <Y>                   设置触发高度,只对 Y < 该值的矿物触发
 /truesight height reset                 恢复默认触发高度(128)
-/truesight mine                         查看自动挖掘状态
-/truesight mine on|off                  开启 / 关闭 Baritone 自动挖掘
+/truesight mine                         查看 Baritone 联动状态
+/truesight mine on|off                  开启 / 关闭 Baritone 联动
 ```
 
 默认参数:半径 `6`,每批 `40` 包,批次间隔 `100ms`(约 400 包/秒)。再次输入 `/truesight` 关闭,断线时自动关闭。
@@ -70,7 +70,7 @@
 在输入矿物名时按 Tab 可补全;输入 `minecraft:` 前缀也会被接受。修改目标矿物时会立即根据已揭示的方块刷新高亮列表。
 触发高度默认 `128`,即 Y 严格小于该值的矿物才会被规划发包和显示;高度参数范围 -1024~1024,输入时也可用 Tab 选择常用高度(`-64`、`-32`、`-16`、`0`、`16`、`64`、`120`)。修改后立即生效,已排队的高于新高度的目标会被丢弃。
 
-**Baritone 自动挖掘**:默认开启。若客户端装有 [Baritone](https://github.com/cabaletta/baritone),真视在揭示到目标矿物后会自动调用其 API(`IMineProcess`)开始挖掘,并在新矿物出现或目标矿物/触发高度变化时重新同步;关闭真视或把自动挖掘关掉时会取消由真视启动的挖掘任务。未安装 Baritone 时只提示不可用,不影响真视本体的发包与高亮。整合通过反射完成,不向项目添加编译依赖。
+**Baritone 联动**:默认开启。若客户端装有 [Baritone](https://github.com/cabaletta/baritone),你自己运行 `#mine` 任务时,真视会把当前已揭示的目标矿物坐标写入该任务的 `knownOreLocations`,并把任务的筛选器同步为真视当前目标矿物;期间会临时把 Baritone 的 `mineGoalUpdateInterval` 设为 0,避免它自己的重扫用假矿覆盖这份坐标列表。用户停止 `#mine`、关闭真视或关闭联动时恢复该设置,不会主动启动或取消 Baritone 的挖掘任务。未安装 Baritone 时只提示不可用,不影响真视本体的发包与高亮。整合通过反射完成,不向项目添加编译依赖。
 
 **不会进入世界自动开启**,需要手动输入命令。开启后聊天栏会提示状态,有新矿物时会提示 `新发现 N 个矿,共 M 个`。
 
@@ -132,6 +132,7 @@ X-Ray 是直接隐藏非矿物方块,在反矿透服务器上看到的是假矿;
 | `src/main/java/me/albert/truesight/TrueSight.java` | 状态机、发包规划、回包登记、渲染(挂 `LevelRenderEvents`) |
 | `src/main/java/me/albert/truesight/TrueSightMod.java` | 客户端入口,注册 `/truesight` 命令,断线停止 |
 | `src/main/java/me/albert/truesight/TrueSightRenderTypes.java` | 透视填充与射线用的 RenderType 与渲染管线 |
+| `src/main/java/me/albert/truesight/BaritoneIntegration.java` | 可选的 Baritone 反射联动:把已揭示矿物交给用户的 `#mine` 任务 |
 | `src/main/java/me/albert/truesight/mixin/ClientPacketListenerMixin.java` | 截获服务端方块更新包(唯一 mixin) |
 | `src/main/resources/truesight.accesswidener` | 访问 `RenderPipelines` 注册方法 |
 | `src/main/resources/truesight.mixins.json` | Mixin 配置 |

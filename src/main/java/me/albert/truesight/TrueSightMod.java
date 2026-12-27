@@ -19,7 +19,7 @@ import java.util.Set;
  * 用法:/truesight [半径] [每批包数] [休息时间ms],再敲一次关闭;
  * /truesight ore set|add|remove|list|reset 单/多选目标矿物(Tab 可补全);
  * /truesight height [Y|reset] 设置触发高度,只对 Y 低于该值的矿物触发;
- * /truesight mine on|off 开关 Baritone 自动挖掘。
+ * /truesight mine on|off 开关 Baritone 联动(运行 #mine 时把真视已揭示矿物交给该任务)。
  */
 public class TrueSightMod implements ClientModInitializer {
 
