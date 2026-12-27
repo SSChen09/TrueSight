@@ -65,6 +65,8 @@ import java.util.Set;
  * 整个流程挂在客户端 tick 上走状态机:规划 → 分批发包 → 等回包 → 结算 → 歇息,全在主线程,没有线程和 sleep。
  * 用 /truesight 手动开关或调整参数,断线自动关闭;/truesight ore set|add|remove|list|reset 自定义目标矿物;
  * /truesight height <Y> 设置触发高度,只对 Y 低于该高度的矿物发揭示包并高亮。
+ * 若客户端安装了 Baritone,默认通过其 API 自动挖掘已揭示的目标矿物,
+ * 可用 /truesight mine on|off 开关。
  * 揭示出来的目标矿画成透视方块。
  */
 public final class TrueSight {
@@ -91,6 +93,10 @@ public final class TrueSight {
     /** 触发高度:只有 Y 严格小于该值的矿物才会被规划发包并高亮显示。默认 128,可避免依赖默认值时误伤。 */
     private static final int DEFAULT_TRIGGER_MAX_Y = 128;
     private static int triggerMaxY = DEFAULT_TRIGGER_MAX_Y;
+    /** 是否在揭示到目标矿后交给 Baritone 自动挖掘。 */
+    private static boolean autoMine = true;
+    /** 当前是否由真视启动了 Baritone 的挖掘进程(用于关闭时只取消自己启动的任务)。 */
+    private static boolean baritoneMiningStarted;
     /** 高亮颜色(ARGB,透明度 0.6):统一亮绿。绿色在灰色深板岩和红色地狱岩上都是对比色,橙色在地狱里和岩浆混在一起看不见。 */
     private static final int ESP_COLOR = 0x9900FF00;
     /** 射线颜色(比方块淡一点)和线宽(像素)。 */
@@ -244,6 +250,57 @@ public final class TrueSight {
         for (BlockPos pos : revealed) {
             if (pos.getY() < triggerMaxY && targetOres.contains(level.getBlockState(pos).getBlock())) displayedOres.add(pos);
         }
+        if (running) syncAutoMine(false);
+    }
+
+    public static boolean isAutoMineEnabled() {
+        return autoMine;
+    }
+
+    public static void setAutoMine(boolean enabled) {
+        autoMine = enabled;
+        if (enabled) {
+            log("自动挖掘已开启", ChatFormatting.GREEN);
+            if (running) syncAutoMine(true);
+        } else {
+            log("自动挖掘已关闭", ChatFormatting.RED);
+            stopAutoMineIfStarted();
+        }
+    }
+
+    public static void listAutoMine() {
+        log("自动挖掘(Baritone): " + (autoMine ? "已开启" : "已关闭")
+                + (BaritoneIntegration.isAvailable() ? "" : ",未检测到 Baritone"), ChatFormatting.GRAY);
+        log("/truesight mine on|off 切换", ChatFormatting.GRAY);
+    }
+
+    /** 同步自动挖掘状态:可用且开启时把当前目标矿物交给 Baritone 的 IMineProcess。 */
+    private static void syncAutoMine(boolean announce) {
+        if (!autoMine || !running) {
+            stopAutoMineIfStarted();
+            return;
+        }
+        if (!BaritoneIntegration.isAvailable()) {
+            if (announce) log("未检测到 Baritone,自动挖掘不可用", ChatFormatting.YELLOW);
+            return;
+        }
+        if (targetOres.isEmpty()) {
+            stopAutoMineIfStarted();
+            return;
+        }
+        boolean ok = BaritoneIntegration.startMining(targetOres);
+        if (ok) {
+            baritoneMiningStarted = true;
+            if (announce) log("已通知 Baritone 自动挖掘目标矿物", ChatFormatting.GRAY);
+        } else if (announce) {
+            log("调用 Baritone API 失败,自动挖掘未启动", ChatFormatting.RED);
+        }
+    }
+
+    private static void stopAutoMineIfStarted() {
+        if (!baritoneMiningStarted) return;
+        BaritoneIntegration.stopMining();
+        baritoneMiningStarted = false;
     }
 
     public static int getTriggerMaxY() {
@@ -340,6 +397,7 @@ public final class TrueSight {
             log("服务器只处理交互距离内(眼睛 " + (player.blockInteractionRange() + 1.0) + " 格)的发包,半径按 " + reachRadius(player) + " 生效", ChatFormatting.YELLOW);
         }
         log("使用 /truesight 关闭", ChatFormatting.GRAY);
+        if (autoMine) syncAutoMine(true);
     }
 
     public static void toggle() {
@@ -358,6 +416,7 @@ public final class TrueSight {
         awaitingReply = false;
         cooldownTicks = 0;
         clearWorldState();
+        stopAutoMineIfStarted();
     }
 
     /** 换世界/关闭时清掉所有和方块位置绑定的记录。update-radius 的判定结果跟服务器走,不清。 */
@@ -488,6 +547,7 @@ public final class TrueSight {
         if (newOres == 0) return;
         log("新发现 " + newOres + " 个矿,共 " + displayedOres.size() + " 个", ChatFormatting.GREEN);
         newOres = 0;
+        syncAutoMine(false);
     }
 
     private static Iterable<BlockPos> cube(BlockPos center, int r) {
