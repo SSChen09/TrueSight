@@ -29,6 +29,7 @@
 ## 特性
 
 - **只显示真矿** — 只登记服务端实际回传的方块更新,不画假矿
+- **自定义目标矿物** — `/truesight ore set|add|remove` 单选或多选想要透视的矿物,输入时支持 Tab 补全
 - **自动适配反矿透半径** — 自动识别 `update-radius` 是 1 还是 2,并按对应点阵规划发包
 - **模拟左键触发揭示** — 对每个目标格发送 `START_DESTROY_BLOCK` 再立即发送 `ABORT_DESTROY_BLOCK`,不真正破坏方块
 - **真挖矿时不干扰** — 玩家按住左键挖掘时暂停自动发包,避免重置服务端的挖掘目标
@@ -49,9 +50,17 @@
 ```
 /truesight                              开启 / 关闭
 /truesight <半径> [每批包数] [休息ms]     以指定参数开启
+/truesight ore list                     查看当前目标矿物
+/truesight ore set <矿物>               单选目标矿物(覆盖当前选择)
+/truesight ore add <矿物>               多选:追加一个目标矿物
+/truesight ore remove <矿物>            移除一个目标矿物
+/truesight ore reset                    恢复默认(深层钻石矿 + 远古残骸)
 ```
 
 默认参数:半径 `6`,每批 `40` 包,批次间隔 `100ms`(约 400 包/秒)。再次输入 `/truesight` 关闭,断线时自动关闭。
+默认目标矿物为 `deepslate_diamond_ore` 与 `ancient_debris`。可用矿物名:
+`coal_ore`、`deepslate_coal_ore`、`iron_ore`、`deepslate_iron_ore`、`copper_ore`、`deepslate_copper_ore`、`gold_ore`、`deepslate_gold_ore`、`redstone_ore`、`deepslate_redstone_ore`、`emerald_ore`、`deepslate_emerald_ore`、`lapis_ore`、`deepslate_lapis_ore`、`diamond_ore`、`deepslate_diamond_ore`、`nether_gold_ore`、`nether_quartz_ore`、`ancient_debris`。
+在输入矿物名时按 Tab 可补全;输入 `minecraft:` 前缀也会被接受。修改目标矿物时会立即根据已揭示的方块刷新高亮列表。
 
 **不会进入世界自动开启**,需要手动输入命令。开启后聊天栏会提示状态,有新矿物时会提示 `新发现 N 个矿,共 M 个`。
 

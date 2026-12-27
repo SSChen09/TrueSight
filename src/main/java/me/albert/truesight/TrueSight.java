@@ -29,9 +29,12 @@ import org.joml.Vector3f;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -60,8 +63,8 @@ import java.util.Set;
  * 服务器的 update-radius 不用猜:按收到的更新相对本轮目标格的距离统计,只见距离 1 从不见距离 2 就切到 radius=1 的球和点阵。
  * 服务器重发区块(客户端 CHUNK_LOAD/UNLOAD)时那块的记录作废,回到伪装状态,下一轮自然重发。
  * 整个流程挂在客户端 tick 上走状态机:规划 → 分批发包 → 等回包 → 结算 → 歇息,全在主线程,没有线程和 sleep。
- * 用 /truesight 手动开关或调整参数,断线自动关闭。
- * 揭示出来的目标矿(深层钻石矿绿色、远古残骸橙色)画成透视方块。
+ * 用 /truesight 手动开关或调整参数,断线自动关闭;/truesight ore set|add|remove|list|reset 自定义目标矿物。
+ * 揭示出来的目标矿画成透视方块。
  */
 public final class TrueSight {
 
@@ -79,8 +82,11 @@ public final class TrueSight {
     /** 判定服务器 update-radius=1 所需的证据:收到这么多距离 1 的更新、且一个距离 2 的都没有。 */
     private static final int RADIUS1_EVIDENCE = 20;
 
-    /** 目标矿石。 */
-    private static final Set<Block> TARGET_ORES = Set.of(Blocks.DEEPSLATE_DIAMOND_ORE, Blocks.ANCIENT_DEBRIS);
+    /** 所有可选矿物名 → 方块。顺序即 tab 补全顺序。 */
+    private static final Map<String, Block> ORE_BLOCKS = buildOreBlocks();
+    private static final Set<Block> DEFAULT_TARGET_ORES = Set.of(Blocks.DEEPSLATE_DIAMOND_ORE, Blocks.ANCIENT_DEBRIS);
+    /** 当前目标矿物,可由 /truesight ore 命令修改。 */
+    private static final Set<Block> targetOres = new HashSet<>(DEFAULT_TARGET_ORES);
     /** 高亮颜色(ARGB,透明度 0.6):统一亮绿。绿色在灰色深板岩和红色地狱岩上都是对比色,橙色在地狱里和岩浆混在一起看不见。 */
     private static final int ESP_COLOR = 0x9900FF00;
     /** 射线颜色(比方块淡一点)和线宽(像素)。 */
@@ -137,6 +143,30 @@ public final class TrueSight {
         return List.copyOf(ball);
     }
 
+    private static Map<String, Block> buildOreBlocks() {
+        Map<String, Block> map = new LinkedHashMap<>();
+        map.put("coal_ore", Blocks.COAL_ORE);
+        map.put("deepslate_coal_ore", Blocks.DEEPSLATE_COAL_ORE);
+        map.put("iron_ore", Blocks.IRON_ORE);
+        map.put("deepslate_iron_ore", Blocks.DEEPSLATE_IRON_ORE);
+        map.put("copper_ore", Blocks.COPPER_ORE);
+        map.put("deepslate_copper_ore", Blocks.DEEPSLATE_COPPER_ORE);
+        map.put("gold_ore", Blocks.GOLD_ORE);
+        map.put("deepslate_gold_ore", Blocks.DEEPSLATE_GOLD_ORE);
+        map.put("redstone_ore", Blocks.REDSTONE_ORE);
+        map.put("deepslate_redstone_ore", Blocks.DEEPSLATE_REDSTONE_ORE);
+        map.put("emerald_ore", Blocks.EMERALD_ORE);
+        map.put("deepslate_emerald_ore", Blocks.DEEPSLATE_EMERALD_ORE);
+        map.put("lapis_ore", Blocks.LAPIS_ORE);
+        map.put("deepslate_lapis_ore", Blocks.DEEPSLATE_LAPIS_ORE);
+        map.put("diamond_ore", Blocks.DIAMOND_ORE);
+        map.put("deepslate_diamond_ore", Blocks.DEEPSLATE_DIAMOND_ORE);
+        map.put("nether_gold_ore", Blocks.NETHER_GOLD_ORE);
+        map.put("nether_quartz_ore", Blocks.NETHER_QUARTZ_ORE);
+        map.put("ancient_debris", Blocks.ANCIENT_DEBRIS);
+        return Collections.unmodifiableMap(map);
+    }
+
     private static int manhattan(Vec3i v) {
         return Math.abs(v.getX()) + Math.abs(v.getY()) + Math.abs(v.getZ());
     }
@@ -176,6 +206,101 @@ public final class TrueSight {
         batchSize = newBatchSize;
         batchSleepMs = newBatchSleep;
         log("半径=" + radius + " 每批" + batchSize + "包 休息" + batchSleepMs + "ms ≈ " + (batchSize * 1000 / batchSleepMs) + "包/秒", ChatFormatting.GRAY);
+    }
+
+    public static Set<String> getSelectableOreNames() {
+        return ORE_BLOCKS.keySet();
+    }
+
+    public static Set<String> getSelectedOreNames() {
+        Set<String> selected = new java.util.LinkedHashSet<>();
+        for (Map.Entry<String, Block> entry : ORE_BLOCKS.entrySet()) {
+            if (targetOres.contains(entry.getValue())) selected.add(entry.getKey());
+        }
+        return selected;
+    }
+
+    private static String normalizeOreName(String raw) {
+        String name = raw.trim().toLowerCase(Locale.ROOT);
+        if (name.startsWith("minecraft:")) name = name.substring("minecraft:".length());
+        return name;
+    }
+
+    private static String describeTargetOres() {
+        Set<String> selected = getSelectedOreNames();
+        return selected.isEmpty() ? "无" : String.join(", ", selected);
+    }
+
+    /** 目标集合变化后,按当前世界已揭示的方块重建高亮列表。 */
+    private static void applyOreChange() {
+        displayedOres.clear();
+        newOres = 0;
+        ClientLevel level = MC.level;
+        if (level == null) return;
+        for (BlockPos pos : revealed) {
+            if (targetOres.contains(level.getBlockState(pos).getBlock())) displayedOres.add(pos);
+        }
+    }
+
+    /** 单选:把目标矿物设为指定的一个。 */
+    public static boolean selectOre(String raw) {
+        String name = normalizeOreName(raw);
+        Block block = ORE_BLOCKS.get(name);
+        if (block == null) {
+            log("未知矿物: " + raw + ",可用 /truesight ore list 查看并在输入时按 Tab 补全", ChatFormatting.RED);
+            return false;
+        }
+        targetOres.clear();
+        targetOres.add(block);
+        applyOreChange();
+        log("目标矿物已设为: " + describeTargetOres(), ChatFormatting.GREEN);
+        return true;
+    }
+
+    /** 多选:追加一个目标矿物。 */
+    public static boolean addTargetOre(String raw) {
+        String name = normalizeOreName(raw);
+        Block block = ORE_BLOCKS.get(name);
+        if (block == null) {
+            log("未知矿物: " + raw + ",可用 /truesight ore list 查看并在输入时按 Tab 补全", ChatFormatting.RED);
+            return false;
+        }
+        if (!targetOres.add(block)) {
+            log("目标矿物已包含: " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.YELLOW);
+            return true;
+        }
+        applyOreChange();
+        log("已添加 " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.GREEN);
+        return true;
+    }
+
+    /** 从目标列表移除一个矿物。 */
+    public static boolean removeTargetOre(String raw) {
+        String name = normalizeOreName(raw);
+        Block block = ORE_BLOCKS.get(name);
+        if (block == null) {
+            log("未知矿物: " + raw + ",可用 /truesight ore list 查看并在输入时按 Tab 补全", ChatFormatting.RED);
+            return false;
+        }
+        if (!targetOres.remove(block)) {
+            log("目标矿物不包含: " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.YELLOW);
+            return false;
+        }
+        applyOreChange();
+        log("已移除 " + name + ",当前目标: " + describeTargetOres(), ChatFormatting.GREEN);
+        return true;
+    }
+
+    public static void resetTargetOres() {
+        targetOres.clear();
+        targetOres.addAll(DEFAULT_TARGET_ORES);
+        applyOreChange();
+        log("目标矿物已恢复默认: " + describeTargetOres(), ChatFormatting.GREEN);
+    }
+
+    public static void listTargetOres() {
+        log("当前目标矿物: " + describeTargetOres(), ChatFormatting.GRAY);
+        log("/truesight ore set|add|remove|reset <矿物名>,输入时按 Tab 可补全", ChatFormatting.GRAY);
     }
 
     /** 开启真视。由 /truesight 命令调用。 */
@@ -241,7 +366,7 @@ public final class TrueSight {
         if (!running) return;
         BlockPos pos = rawPos.immutable();
         revealed.add(pos);
-        if (TARGET_ORES.contains(state.getBlock())) {
+        if (targetOres.contains(state.getBlock())) {
             if (displayedOres.add(pos)) newOres++;
         } else {
             displayedOres.remove(pos);
@@ -425,7 +550,7 @@ public final class TrueSight {
         if (!running || level == null || displayedOres.isEmpty()) return;
 
         // 挖掉的当场剔除(客户端预测先于服务器回包)
-        displayedOres.removeIf(pos -> !TARGET_ORES.contains(level.getBlockState(pos).getBlock()));
+        displayedOres.removeIf(pos -> !targetOres.contains(level.getBlockState(pos).getBlock()));
         if (displayedOres.isEmpty()) return;
 
         CameraRenderState camera = ctx.levelState().cameraRenderState;
